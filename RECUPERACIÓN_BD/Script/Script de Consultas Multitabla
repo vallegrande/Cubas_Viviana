@@ -1,0 +1,87 @@
+-- ---------------------------------------------------------------------
+-- CONSULTA 1 | Reporte de Capacidad y Cobertura de Proveedores
+-- Responsable: [Integrante 1]
+-- Listado de la tabla maestra de proveedores ordenado alfabeticamente.
+-- ---------------------------------------------------------------------
+SELECT supplier_code AS codigo,
+       farm_name     AS fundo_chacra,
+       farmer_name   AS agricultor,
+       ruc,
+       phone         AS telefono,
+       region        AS region_procedencia
+FROM   supplier
+ORDER  BY farm_name ASC;
+
+-- ---------------------------------------------------------------------
+-- CONSULTA 2 | Reporte del Catalogo Centralizado de Productos
+-- Responsable: [Integrante 2]
+-- Nombre, categoria y precio (por proveedor, ya que cada uno fija su precio).
+-- ---------------------------------------------------------------------
+SELECT p.product_name  AS producto,
+       c.category_name AS categoria,
+       u.unit_name     AS unidad_medida,
+       s.farm_name     AS proveedor,
+       sp.list_price   AS precio_lista
+FROM   product p
+JOIN   category c          ON c.category_id = p.category_id
+JOIN   unit_measure u      ON u.unit_id     = p.unit_id
+JOIN   supplier_product sp ON sp.product_id = p.product_id
+JOIN   supplier s          ON s.supplier_id = sp.supplier_id
+ORDER  BY c.category_name, p.product_name, sp.list_price;
+
+-- ---------------------------------------------------------------------
+-- CONSULTA 3 | Reporte de Densidad y Cobertura de Clientes
+-- Responsable: [Integrante 3]
+-- Clientes con su direccion, ordenados por distrito para logistica.
+-- ---------------------------------------------------------------------
+SELECT a.district                         AS distrito,
+       CONCAT(c.last_name, ', ', c.first_name) AS cliente,
+       c.phone                            AS celular,
+       c.email                            AS correo,
+       CONCAT(a.street, ' ', a.street_number) AS direccion,
+       a.reference                        AS referencia,
+       IF(a.is_primary = 1, 'Principal', 'Secundaria') AS tipo_direccion
+FROM   customer c
+JOIN   customer_address a ON a.customer_id = c.customer_id
+ORDER  BY a.district, c.last_name, c.first_name;
+
+-- ---------------------------------------------------------------------
+-- CONSULTA 4A | Ventas por proveedor y producto (pedidos entregados)
+-- Responsable: [Integrante 4]
+-- Usa el precio historico congelado (order_detail.unit_price).
+-- ---------------------------------------------------------------------
+SELECT s.farm_name                              AS proveedor,
+       p.product_name                           AS producto,
+       u.unit_name                              AS unidad,
+       SUM(od.quantity)                         AS cantidad_vendida,
+       SUM(od.quantity * od.unit_price)         AS ingreso_total
+FROM   order_detail od
+JOIN   orders o            ON o.order_id            = od.order_id
+JOIN   supplier_product sp ON sp.supplier_product_id = od.supplier_product_id
+JOIN   supplier s          ON s.supplier_id         = sp.supplier_id
+JOIN   product p           ON p.product_id          = sp.product_id
+JOIN   unit_measure u      ON u.unit_id             = p.unit_id
+WHERE  o.status = 'Entregado'
+GROUP  BY s.supplier_id, s.farm_name, p.product_id, p.product_name, u.unit_name
+ORDER  BY ingreso_total DESC;
+
+-- ---------------------------------------------------------------------
+-- CONSULTA 4B | Historial de pedidos de un cliente con estado y total
+-- Responsable: [Integrante 4]
+-- Cambie el codigo de cliente en el WHERE; quite el filtro para ver todos.
+-- ---------------------------------------------------------------------
+SELECT c.customer_code                         AS cliente,
+       CONCAT(c.first_name, ' ', c.last_name)  AS nombre,
+       o.order_id                              AS pedido,
+       o.order_datetime                        AS fecha_hora,
+       o.status                                AS estado,
+       COUNT(od.supplier_product_id)           AS items,
+       SUM(od.quantity * od.unit_price)        AS total_pedido
+FROM   customer c
+JOIN   orders o        ON o.customer_id = c.customer_id
+JOIN   order_detail od ON od.order_id   = o.order_id
+WHERE  c.customer_code = 'CLI-0001'
+GROUP  BY c.customer_id, c.customer_code, c.first_name, c.last_name,
+          o.order_id, o.order_datetime, o.status
+ORDER  BY o.order_datetime DESC;
+

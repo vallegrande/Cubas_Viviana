@@ -1,0 +1,147 @@
+CREATE DATABASE AgroConecta
+USE AgroConecta
+
+DROP DATABASE IF EXISTS agroconecta;
+CREATE DATABASE agroconecta
+  CHARACTER SET utf8mb4
+  COLLATE utf8mb4_unicode_ci;
+USE agroconecta;
+
+-- ---------------------------------------------------------------------
+-- Tablas de catalogo (evitan redundancia: 3FN)
+-- ---------------------------------------------------------------------
+CREATE TABLE category (
+  category_id    TINYINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  category_name  VARCHAR(30)      NOT NULL,
+  CONSTRAINT pk_category      PRIMARY KEY (category_id),
+  CONSTRAINT uq_category_name UNIQUE (category_name)
+) ENGINE=InnoDB;
+
+CREATE TABLE unit_measure (
+  unit_id    TINYINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  unit_name  VARCHAR(20)      NOT NULL,
+  CONSTRAINT pk_unit_measure PRIMARY KEY (unit_id),
+  CONSTRAINT uq_unit_name    UNIQUE (unit_name)
+) ENGINE=InnoDB;
+
+-- ---------------------------------------------------------------------
+-- Tablas maestras
+-- ---------------------------------------------------------------------
+CREATE TABLE supplier (
+  supplier_id    INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  supplier_code  VARCHAR(10)  NOT NULL,
+  farm_name      VARCHAR(100) NOT NULL,
+  farmer_name    VARCHAR(100) NOT NULL,
+  ruc            CHAR(11)     NOT NULL,
+  phone          VARCHAR(15)  NOT NULL,
+  region         VARCHAR(50)  NOT NULL,
+  CONSTRAINT pk_supplier      PRIMARY KEY (supplier_id),
+  CONSTRAINT uq_supplier_code UNIQUE (supplier_code),
+  CONSTRAINT uq_supplier_ruc  UNIQUE (ruc),
+  CONSTRAINT chk_supplier_ruc CHECK (ruc REGEXP '^[0-9]{11}$')
+) ENGINE=InnoDB;
+
+CREATE TABLE product (
+  product_id    INT UNSIGNED     NOT NULL AUTO_INCREMENT,
+  product_name  VARCHAR(80)      NOT NULL,
+  description   VARCHAR(255)     NULL,
+  category_id   TINYINT UNSIGNED NOT NULL,
+  unit_id       TINYINT UNSIGNED NOT NULL,
+  CONSTRAINT pk_product      PRIMARY KEY (product_id),
+  CONSTRAINT uq_product_name UNIQUE (product_name),
+  CONSTRAINT fk_product_category FOREIGN KEY (category_id)
+    REFERENCES category (category_id) ON UPDATE CASCADE ON DELETE RESTRICT,
+  CONSTRAINT fk_product_unit FOREIGN KEY (unit_id)
+    REFERENCES unit_measure (unit_id) ON UPDATE CASCADE ON DELETE RESTRICT
+) ENGINE=InnoDB;
+
+CREATE TABLE customer (
+  customer_id    INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  customer_code  VARCHAR(10)  NOT NULL,
+  first_name     VARCHAR(60)  NOT NULL,
+  last_name      VARCHAR(80)  NOT NULL,
+  dni            CHAR(8)      NOT NULL,
+  email          VARCHAR(100) NOT NULL,
+  phone          VARCHAR(15)  NOT NULL,
+  CONSTRAINT pk_customer      PRIMARY KEY (customer_id),
+  CONSTRAINT uq_customer_code UNIQUE (customer_code),
+  CONSTRAINT uq_customer_dni  UNIQUE (dni),
+  CONSTRAINT uq_customer_email UNIQUE (email),
+  CONSTRAINT chk_customer_dni CHECK (dni REGEXP '^[0-9]{8}$')
+) ENGINE=InnoDB;
+
+-- Un cliente puede tener varias direcciones (atributo multivaluado -> 1FN)
+CREATE TABLE customer_address (
+  address_id     INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  customer_id    INT UNSIGNED NOT NULL,
+  street         VARCHAR(100) NOT NULL,
+  street_number  VARCHAR(10)  NOT NULL,
+  district       VARCHAR(50)  NOT NULL,
+  reference      VARCHAR(150) NULL,
+  is_primary     TINYINT(1)   NOT NULL DEFAULT 0,
+  CONSTRAINT pk_customer_address PRIMARY KEY (address_id),
+  -- permite que Pedidos referencie (direccion, cliente) y asegure que la direccion es del cliente
+  CONSTRAINT uq_address_customer UNIQUE (address_id, customer_id),
+  CONSTRAINT chk_address_primary CHECK (is_primary IN (0, 1)),
+  CONSTRAINT fk_address_customer FOREIGN KEY (customer_id)
+    REFERENCES customer (customer_id) ON UPDATE CASCADE ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+-- ---------------------------------------------------------------------
+-- Tabla asociativa Proveedor-Producto (oferta con precio de lista)
+-- Relacion N:M: un producto lo ofrecen varios proveedores a distinto precio
+-- ---------------------------------------------------------------------
+CREATE TABLE supplier_product (
+  supplier_product_id INT UNSIGNED  NOT NULL AUTO_INCREMENT,
+  supplier_id         INT UNSIGNED  NOT NULL,
+  product_id          INT UNSIGNED  NOT NULL,
+  list_price          DECIMAL(10,2) NOT NULL,
+  CONSTRAINT pk_supplier_product PRIMARY KEY (supplier_product_id),
+  CONSTRAINT uq_supplier_product UNIQUE (supplier_id, product_id),
+  CONSTRAINT chk_list_price CHECK (list_price > 0),
+  CONSTRAINT fk_sp_supplier FOREIGN KEY (supplier_id)
+    REFERENCES supplier (supplier_id) ON UPDATE CASCADE ON DELETE RESTRICT,
+  CONSTRAINT fk_sp_product FOREIGN KEY (product_id)
+    REFERENCES product (product_id) ON UPDATE CASCADE ON DELETE RESTRICT
+) ENGINE=InnoDB;
+
+-- ---------------------------------------------------------------------
+-- Tablas transaccionales
+-- ---------------------------------------------------------------------
+CREATE TABLE orders (
+  order_id        INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  customer_id     INT UNSIGNED NOT NULL,
+  address_id      INT UNSIGNED NOT NULL,
+  order_datetime  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  status          VARCHAR(20)  NOT NULL DEFAULT 'Recibido',
+  CONSTRAINT pk_orders PRIMARY KEY (order_id),
+  CONSTRAINT chk_order_status CHECK (status IN ('Recibido','En preparación','En ruta','Entregado')),
+  CONSTRAINT fk_orders_customer FOREIGN KEY (customer_id)
+    REFERENCES customer (customer_id) ON UPDATE CASCADE ON DELETE RESTRICT,
+  -- la direccion de entrega debe pertenecer al mismo cliente del pedido
+  CONSTRAINT fk_orders_address FOREIGN KEY (address_id, customer_id)
+    REFERENCES customer_address (address_id, customer_id) ON UPDATE CASCADE ON DELETE RESTRICT
+) ENGINE=InnoDB;
+
+CREATE TABLE order_detail (
+  order_id             INT UNSIGNED  NOT NULL,
+  supplier_product_id  INT UNSIGNED  NOT NULL,
+  quantity             DECIMAL(10,2) NOT NULL,
+  unit_price           DECIMAL(10,2) NOT NULL,   -- precio historico congelado al comprar
+  CONSTRAINT pk_order_detail PRIMARY KEY (order_id, supplier_product_id),
+  CONSTRAINT chk_detail_quantity CHECK (quantity > 0),
+  CONSTRAINT chk_detail_price    CHECK (unit_price > 0),
+  CONSTRAINT fk_detail_order FOREIGN KEY (order_id)
+    REFERENCES orders (order_id) ON UPDATE CASCADE ON DELETE CASCADE,
+  CONSTRAINT fk_detail_sp FOREIGN KEY (supplier_product_id)
+    REFERENCES supplier_product (supplier_product_id) ON UPDATE CASCADE ON DELETE RESTRICT
+) ENGINE=InnoDB;
+
+-- ---------------------------------------------------------------------
+-- Indices adicionales para consultas frecuentes
+-- ---------------------------------------------------------------------
+CREATE INDEX idx_orders_customer_date ON orders (customer_id, order_datetime);
+CREATE INDEX idx_orders_status        ON orders (status);
+CREATE INDEX idx_supplier_region      ON supplier (region);
+CREATE INDEX idx_address_district     ON customer_address (district);
+
